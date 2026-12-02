@@ -2,6 +2,7 @@ from src.database import pool
 from src.enums import RunState, Verdict
 from src.errors import Problem
 from src.models import audit, reviews, runs
+from src.services import lineage
 
 
 def read(run_id):
@@ -26,6 +27,16 @@ def decide(run_id, actor_id, data):
             raise Problem(409, "run_not_complete", "Review requires a successful run.")
         if data.verdict == Verdict.APPROVE and not run["report"]["handoff"]["eligible"]:
             raise Problem(409, "gate_not_met", "The reported value did not meet the handoff rule.")
+        # Approval makes the pattern numbers authoritative. Serialise handoffs
+        # so a concurrent approval waits and then re-links against this one.
+        if data.verdict == Verdict.APPROVE:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (lineage.LOCK_KEY,))
+            numbers = lineage.handoff(conn, run_id, run["report"])
+            audit.record(conn, actor_id, "pattern.handed_off", run_id, {
+                "sequence": numbers["sequence"],
+                "previous_run_id": str(numbers["previous_run_id"]) if numbers["previous_run_id"] else None,
+                "numbers": [item["number"] for item in numbers["plan"]["assignments"]],
+            })
         review = reviews.create(conn, run_id, actor_id, data)
         audit.record(conn, actor_id, "review.finalized", run_id, {"verdict": data.verdict.value})
         return review

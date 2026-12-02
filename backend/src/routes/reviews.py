@@ -52,3 +52,8 @@ def handoff_plan(
     _user=Depends(current_user),
 ):
     return exports.allocation(run_id, capacity)
+
+
+@router.get("/release/pattern-numbers")
+def pattern_numbers(run_id: UUID, _user=Depends(current_user)):
+    return exports.pattern_numbers(run_id)
